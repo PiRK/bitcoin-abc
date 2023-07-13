@@ -253,7 +253,7 @@ int Sock::WaitReadableOrException(timeval *timeout) const {
     return select(m_socket + 1, &fdsetRecv, nullptr, &fdsetError, timeout);
 }
 
-void Sock::SendComplete(const std::string &data,
+void Sock::SendComplete(Span<const unsigned char> data,
                         std::chrono::milliseconds timeout,
                         CThreadInterrupt &interrupt) const {
     const auto deadline = GetTime<std::chrono::milliseconds>() + timeout;
@@ -296,6 +296,12 @@ void Sock::SendComplete(const std::string &data,
             deadline - now, std::chrono::milliseconds{MAX_WAIT_FOR_IO});
         Wait(wait_time, SEND);
     }
+}
+
+void Sock::SendComplete(Span<const char> data,
+                        std::chrono::milliseconds timeout,
+                        CThreadInterrupt &interrupt) const {
+    SendComplete(MakeUCharSpan(data), timeout, interrupt);
 }
 
 std::string Sock::RecvUntilTerminator(uint8_t terminator,

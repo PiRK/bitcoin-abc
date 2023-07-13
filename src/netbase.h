@@ -13,6 +13,7 @@
 #include <netaddress.h>
 #include <serialize.h>
 #include <util/sock.h>
+#include <util/threadinterrupt.h>
 
 #include <cstdint>
 #include <functional>
@@ -291,7 +292,10 @@ std::unique_ptr<Sock> ConnectThroughProxy(const Proxy &proxy,
                                           uint16_t port,
                                           bool &proxy_connection_failed);
 
-void InterruptSocks5(bool interrupt);
+/**
+ * Interrupt SOCKS5 reads or writes.
+ */
+extern CThreadInterrupt g_socks5_interrupt;
 
 bool Socks5(const std::string &strDest, uint16_t port,
             const ProxyCredentials *auth, const Sock &socket);

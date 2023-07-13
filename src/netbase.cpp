@@ -51,7 +51,7 @@ bool fNameLookup = DEFAULT_NAME_LOOKUP;
 
 // Need ample time for negotiation for very slow proxies such as Tor
 std::chrono::milliseconds g_socks5_recv_timeout = 20s;
-static std::atomic<bool> interruptSocks5Recv(false);
+CThreadInterrupt g_socks5_interrupt;
 
 std::vector<CNetAddr> WrappedGetAddrInfo(const std::string &name,
                                          bool allow_lookup) {
@@ -359,7 +359,7 @@ enum class IntrRecvError {
  *          IntrRecvError::OK only if all of the specified number of bytes were
  *          read.
  *
- * @see This function can be interrupted by calling InterruptSocks5(bool).
+ * @see This function can be interrupted by calling g_socks5_interrupt().
  *      Sockets can be made non-blocking with Sock::SetNonBlocking().
  */
 static IntrRecvError InterruptibleRecv(uint8_t *data, size_t len,
@@ -394,7 +394,7 @@ static IntrRecvError InterruptibleRecv(uint8_t *data, size_t len,
                 return IntrRecvError::NetworkError;
             }
         }
-        if (interruptSocks5Recv) {
+        if (g_socks5_interrupt) {
             return IntrRecvError::Interrupted;
         }
         curTime = Now<SteadyMilliseconds>();
@@ -446,164 +446,164 @@ static std::string Socks5ErrorString(uint8_t err) {
  */
 bool Socks5(const std::string &strDest, uint16_t port,
             const ProxyCredentials *auth, const Sock &sock) {
-    IntrRecvError recvr;
-    LogDebug(BCLog::NET, "SOCKS5 connecting %s\n", strDest);
-    if (strDest.size() > 255) {
-        LogError("Hostname too long\n");
-        return false;
-    }
-    // Construct the version identifier/method selection message
-    std::vector<uint8_t> vSocks5Init;
-    // We want the SOCK5 protocol
-    vSocks5Init.push_back(SOCKSVersion::SOCKS5);
-    if (auth) {
-        // 2 method identifiers follow...
-        vSocks5Init.push_back(0x02);
-        vSocks5Init.push_back(SOCKS5Method::NOAUTH);
-        vSocks5Init.push_back(SOCKS5Method::USER_PASS);
-    } else {
-        // 1 method identifier follows...
-        vSocks5Init.push_back(0x01);
-        vSocks5Init.push_back(SOCKS5Method::NOAUTH);
-    }
-    ssize_t ret =
-        sock.Send(vSocks5Init.data(), vSocks5Init.size(), MSG_NOSIGNAL);
-    if (ret != (ssize_t)vSocks5Init.size()) {
-        LogError("Error sending to proxy\n");
-        return false;
-    }
-    uint8_t pchRet1[2];
-    if (InterruptibleRecv(pchRet1, 2, g_socks5_recv_timeout, sock) !=
-        IntrRecvError::OK) {
-        LogPrintf("Socks5() connect to %s:%d failed: InterruptibleRecv() "
-                  "timeout or other failure\n",
-                  strDest, port);
-        return false;
-    }
-    if (pchRet1[0] != SOCKSVersion::SOCKS5) {
-        LogError("Proxy failed to initialize\n");
-        return false;
-    }
-    if (pchRet1[1] == SOCKS5Method::USER_PASS && auth) {
-        // Perform username/password authentication (as described in RFC1929)
-        std::vector<uint8_t> vAuth;
-        // Current (and only) version of user/pass subnegotiation
-        vAuth.push_back(0x01);
-        if (auth->username.size() > 255 || auth->password.size() > 255) {
-            LogError("Proxy username or password too long\n");
+    try {
+        IntrRecvError recvr;
+        LogDebug(BCLog::NET, "SOCKS5 connecting %s\n", strDest);
+        if (strDest.size() > 255) {
+            LogError("Hostname too long\n");
             return false;
         }
-        vAuth.push_back(auth->username.size());
-        vAuth.insert(vAuth.end(), auth->username.begin(), auth->username.end());
-        vAuth.push_back(auth->password.size());
-        vAuth.insert(vAuth.end(), auth->password.begin(), auth->password.end());
-        ret = sock.Send(vAuth.data(), vAuth.size(), MSG_NOSIGNAL);
-        if (ret != (ssize_t)vAuth.size()) {
-            LogError("Error sending authentication to proxy\n");
-            return false;
-        }
-        LogDebug(BCLog::PROXY, "SOCKS5 sending proxy authentication %s:%s\n",
-                 auth->username, auth->password);
-        uint8_t pchRetA[2];
-        if (InterruptibleRecv(pchRetA, 2, g_socks5_recv_timeout, sock) !=
-            IntrRecvError::OK) {
-            LogError("Error reading proxy authentication response\n");
-            return false;
-        }
-        if (pchRetA[0] != 0x01 || pchRetA[1] != 0x00) {
-            LogError("Proxy authentication unsuccessful\n");
-            return false;
-        }
-    } else if (pchRet1[1] == SOCKS5Method::NOAUTH) {
-        // Perform no authentication
-    } else {
-        LogError("Proxy requested wrong authentication method %02x\n",
-                 pchRet1[1]);
-        return false;
-    }
-    std::vector<uint8_t> vSocks5;
-    // VER protocol version
-    vSocks5.push_back(SOCKSVersion::SOCKS5);
-    // CMD CONNECT
-    vSocks5.push_back(SOCKS5Command::CONNECT);
-    // RSV Reserved must be 0
-    vSocks5.push_back(0x00);
-    // ATYP DOMAINNAME
-    vSocks5.push_back(SOCKS5Atyp::DOMAINNAME);
-    // Length<=255 is checked at beginning of function
-    vSocks5.push_back(strDest.size());
-    vSocks5.insert(vSocks5.end(), strDest.begin(), strDest.end());
-    vSocks5.push_back((port >> 8) & 0xFF);
-    vSocks5.push_back((port >> 0) & 0xFF);
-    ret = sock.Send(vSocks5.data(), vSocks5.size(), MSG_NOSIGNAL);
-    if (ret != (ssize_t)vSocks5.size()) {
-        LogError("Error sending to proxy\n");
-        return false;
-    }
-    uint8_t pchRet2[4];
-    if ((recvr = InterruptibleRecv(pchRet2, 4, g_socks5_recv_timeout, sock)) !=
-        IntrRecvError::OK) {
-        if (recvr == IntrRecvError::Timeout) {
-            /**
-             * If a timeout happens here, this effectively means we timed out
-             * while connecting to the remote node. This is very common for Tor,
-             * so do not print an error message.
-             */
-            return false;
+        // Construct the version identifier/method selection message
+        std::vector<uint8_t> vSocks5Init;
+        // We want the SOCK5 protocol
+        vSocks5Init.push_back(SOCKSVersion::SOCKS5);
+        if (auth) {
+            // 2 method identifiers follow...
+            vSocks5Init.push_back(0x02);
+            vSocks5Init.push_back(SOCKS5Method::NOAUTH);
+            vSocks5Init.push_back(SOCKS5Method::USER_PASS);
         } else {
-            LogError("Error while reading proxy response\n");
+            // 1 method identifier follows...
+            vSocks5Init.push_back(0x01);
+            vSocks5Init.push_back(SOCKS5Method::NOAUTH);
+        }
+        sock.SendComplete(vSocks5Init, g_socks5_recv_timeout,
+                          g_socks5_interrupt);
+        uint8_t pchRet1[2];
+        if (InterruptibleRecv(pchRet1, 2, g_socks5_recv_timeout, sock) !=
+            IntrRecvError::OK) {
+            LogPrintf("Socks5() connect to %s:%d failed: InterruptibleRecv() "
+                      "timeout or other failure\n",
+                      strDest, port);
             return false;
         }
-    }
-    if (pchRet2[0] != SOCKSVersion::SOCKS5) {
-        LogError("Proxy failed to accept request\n");
-        return false;
-    }
-    if (pchRet2[1] != SOCKS5Reply::SUCCEEDED) {
-        // Failures to connect to a peer that are not proxy errors
-        LogPrintf("Socks5() connect to %s:%d failed: %s\n", strDest, port,
-                  Socks5ErrorString(pchRet2[1]));
-        return false;
-    }
-    // Reserved field must be 0
-    if (pchRet2[2] != 0x00) {
-        LogError("Error: malformed proxy response\n");
-        return false;
-    }
-    uint8_t pchRet3[256];
-    switch (pchRet2[3]) {
-        case SOCKS5Atyp::IPV4:
-            recvr = InterruptibleRecv(pchRet3, 4, g_socks5_recv_timeout, sock);
-            break;
-        case SOCKS5Atyp::IPV6:
-            recvr = InterruptibleRecv(pchRet3, 16, g_socks5_recv_timeout, sock);
-            break;
-        case SOCKS5Atyp::DOMAINNAME: {
-            recvr = InterruptibleRecv(pchRet3, 1, g_socks5_recv_timeout, sock);
-            if (recvr != IntrRecvError::OK) {
-                LogError("Error reading from proxy\n");
+        if (pchRet1[0] != SOCKSVersion::SOCKS5) {
+            LogError("Proxy failed to initialize\n");
+            return false;
+        }
+        if (pchRet1[1] == SOCKS5Method::USER_PASS && auth) {
+            // Perform username/password authentication (as described in
+            // RFC1929)
+            std::vector<uint8_t> vAuth;
+            // Current (and only) version of user/pass subnegotiation
+            vAuth.push_back(0x01);
+            if (auth->username.size() > 255 || auth->password.size() > 255) {
+                LogError("Proxy username or password too long\n");
                 return false;
             }
-            int nRecv = pchRet3[0];
-            recvr =
-                InterruptibleRecv(pchRet3, nRecv, g_socks5_recv_timeout, sock);
-            break;
+            vAuth.push_back(auth->username.size());
+            vAuth.insert(vAuth.end(), auth->username.begin(),
+                         auth->username.end());
+            vAuth.push_back(auth->password.size());
+            vAuth.insert(vAuth.end(), auth->password.begin(),
+                         auth->password.end());
+            sock.SendComplete(vAuth, g_socks5_recv_timeout, g_socks5_interrupt);
+            LogDebug(BCLog::PROXY,
+                     "SOCKS5 sending proxy authentication %s:%s\n",
+                     auth->username, auth->password);
+            uint8_t pchRetA[2];
+            if (InterruptibleRecv(pchRetA, 2, g_socks5_recv_timeout, sock) !=
+                IntrRecvError::OK) {
+                LogError("Error reading proxy authentication response\n");
+                return false;
+            }
+            if (pchRetA[0] != 0x01 || pchRetA[1] != 0x00) {
+                LogError("Proxy authentication unsuccessful\n");
+                return false;
+            }
+        } else if (pchRet1[1] == SOCKS5Method::NOAUTH) {
+            // Perform no authentication
+        } else {
+            LogError("Proxy requested wrong authentication method %02x\n",
+                     pchRet1[1]);
+            return false;
         }
-        default:
+        std::vector<uint8_t> vSocks5;
+        // VER protocol version
+        vSocks5.push_back(SOCKSVersion::SOCKS5);
+        // CMD CONNECT
+        vSocks5.push_back(SOCKS5Command::CONNECT);
+        // RSV Reserved must be 0
+        vSocks5.push_back(0x00);
+        // ATYP DOMAINNAME
+        vSocks5.push_back(SOCKS5Atyp::DOMAINNAME);
+        // Length<=255 is checked at beginning of function
+        vSocks5.push_back(strDest.size());
+        vSocks5.insert(vSocks5.end(), strDest.begin(), strDest.end());
+        vSocks5.push_back((port >> 8) & 0xFF);
+        vSocks5.push_back((port >> 0) & 0xFF);
+        sock.SendComplete(vSocks5, g_socks5_recv_timeout, g_socks5_interrupt);
+        uint8_t pchRet2[4];
+        if ((recvr = InterruptibleRecv(pchRet2, 4, g_socks5_recv_timeout,
+                                       sock)) != IntrRecvError::OK) {
+            if (recvr == IntrRecvError::Timeout) {
+                /**
+                 * If a timeout happens here, this effectively means we timed
+                 * out while connecting to the remote node. This is very common
+                 * for Tor, so do not print an error message.
+                 */
+                return false;
+            } else {
+                LogError("Error while reading proxy response\n");
+                return false;
+            }
+        }
+        if (pchRet2[0] != SOCKSVersion::SOCKS5) {
+            LogError("Proxy failed to accept request\n");
+            return false;
+        }
+        if (pchRet2[1] != SOCKS5Reply::SUCCEEDED) {
+            // Failures to connect to a peer that are not proxy errors
+            LogPrintf("Socks5() connect to %s:%d failed: %s\n", strDest, port,
+                      Socks5ErrorString(pchRet2[1]));
+            return false;
+        }
+        // Reserved field must be 0
+        if (pchRet2[2] != 0x00) {
             LogError("Error: malformed proxy response\n");
             return false;
-    }
-    if (recvr != IntrRecvError::OK) {
-        LogError("Error reading from proxy\n");
+        }
+        uint8_t pchRet3[256];
+        switch (pchRet2[3]) {
+            case SOCKS5Atyp::IPV4:
+                recvr =
+                    InterruptibleRecv(pchRet3, 4, g_socks5_recv_timeout, sock);
+                break;
+            case SOCKS5Atyp::IPV6:
+                recvr =
+                    InterruptibleRecv(pchRet3, 16, g_socks5_recv_timeout, sock);
+                break;
+            case SOCKS5Atyp::DOMAINNAME: {
+                recvr =
+                    InterruptibleRecv(pchRet3, 1, g_socks5_recv_timeout, sock);
+                if (recvr != IntrRecvError::OK) {
+                    LogError("Error reading from proxy\n");
+                    return false;
+                }
+                int nRecv = pchRet3[0];
+                recvr = InterruptibleRecv(pchRet3, nRecv, g_socks5_recv_timeout,
+                                          sock);
+                break;
+            }
+            default:
+                LogError("Error: malformed proxy response\n");
+                return false;
+        }
+        if (recvr != IntrRecvError::OK) {
+            LogError("Error reading from proxy\n");
+            return false;
+        }
+        if (InterruptibleRecv(pchRet3, 2, g_socks5_recv_timeout, sock) !=
+            IntrRecvError::OK) {
+            LogError("Error reading from proxy\n");
+            return false;
+        }
+        LogDebug(BCLog::NET, "SOCKS5 connected %s\n", strDest);
+        return true;
+    } catch (const std::runtime_error &e) {
+        LogError("Error during SOCKS5 proxy handshake: %s\n", e.what());
         return false;
     }
-    if (InterruptibleRecv(pchRet3, 2, g_socks5_recv_timeout, sock) !=
-        IntrRecvError::OK) {
-        LogError("Error reading from proxy\n");
-        return false;
-    }
-    LogDebug(BCLog::NET, "SOCKS5 connected %s\n", strDest);
-    return true;
 }
 
 std::unique_ptr<Sock> CreateSockOS(int domain, int type, int protocol) {
@@ -961,10 +961,6 @@ bool LookupSubNet(const std::string &strSubnet, CSubNet &ret,
         }
     }
     return false;
-}
-
-void InterruptSocks5(bool interrupt) {
-    interruptSocks5Recv = interrupt;
 }
 
 bool IsBadPort(uint16_t port) {
