@@ -2221,7 +2221,8 @@ void CWallet::CommitTransaction(
     bool broadcast) {
     LOCK(cs_wallet);
 
-    WalletLogPrintfToBeContinued("CommitTransaction:\n%s", tx->ToString());
+    WalletLogPrintf("CommitTransaction:\n%s\n",
+                    util::RemoveSuffixView(tx->ToString(), "\n"));
 
     // Add tx to wallet, because if it has change it's also ours, otherwise just
     // for transaction history.

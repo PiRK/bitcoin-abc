@@ -96,6 +96,14 @@ RemovePrefixView(std::string_view str, std::string_view prefix) {
     return str;
 }
 
+[[nodiscard]] inline std::string_view
+RemoveSuffixView(std::string_view str, std::string_view suffix) {
+    if (str.ends_with(suffix)) {
+        return str.substr(0, str.size() - suffix.size());
+    }
+    return str;
+}
+
 [[nodiscard]] inline std::string RemovePrefix(std::string_view str,
                                               std::string_view prefix) {
     return std::string(RemovePrefixView(str, prefix));

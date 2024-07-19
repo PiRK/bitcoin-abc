@@ -10,6 +10,7 @@
 #include <streams.h>
 #include <util/fs_helpers.h>
 #include <util/strencodings.h>
+#include <util/string.h>
 
 #include <leveldb/cache.h>
 #include <leveldb/db.h>
@@ -96,8 +97,8 @@ public:
 
             assert(p <= limit);
             base[std::min(bufsize - 1, (int)(p - base))] = '\0';
-            LogPrintLevelToBeContinued(BCLog::LEVELDB, BCLog::Level::Debug,
-                                       "%s", base);
+            LogDebug(BCLog::LEVELDB, "%s\n",
+                     util::RemoveSuffixView(base, "\n"));
             if (base != buffer) {
                 delete[] base;
             }
