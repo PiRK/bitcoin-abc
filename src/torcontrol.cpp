@@ -457,7 +457,7 @@ void TorController::get_socks_cb(TorControlConnection &_conn,
     // IsolateSOCKSAuth (default enabled) for effective isolation (see
     // IsolateSOCKSAuth section in
     // https://2019.www.torproject.org/docs/tor-manual.html.en).
-    Proxy addrOnion = Proxy(resolved, /*randomize_credentials=*/true);
+    Proxy addrOnion = Proxy(resolved, /*tor_stream_isolation=*/true);
     SetProxy(NET_ONION, addrOnion);
 
     const auto onlynets = gArgs.GetArgs("-onlynet");
