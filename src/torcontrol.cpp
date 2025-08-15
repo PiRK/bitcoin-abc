@@ -696,7 +696,7 @@ void TorController::protocolinfo_cb(TorControlConnection &_conn,
          */
         std::string torpassword = gArgs.GetArg("-torpassword", "");
         if (!torpassword.empty()) {
-            if (methods.count("HASHEDPASSWORD")) {
+            if (methods.contains("HASHEDPASSWORD")) {
                 LogDebug(BCLog::TOR, "Using HASHEDPASSWORD authentication\n");
                 ReplaceAll(torpassword, "\"", "\\\"");
                 _conn.Command("AUTHENTICATE \"" + torpassword + "\"",
@@ -707,12 +707,12 @@ void TorController::protocolinfo_cb(TorControlConnection &_conn,
                 LogWarning("tor: Password provided with -torpassword, but "
                            "HASHEDPASSWORD authentication is not available\n");
             }
-        } else if (methods.count("NULL")) {
+        } else if (methods.contains("NULL")) {
             LogDebug(BCLog::TOR, "Using NULL authentication\n");
             _conn.Command("AUTHENTICATE", std::bind(&TorController::auth_cb,
                                                     this, std::placeholders::_1,
                                                     std::placeholders::_2));
-        } else if (methods.count("SAFECOOKIE")) {
+        } else if (methods.contains("SAFECOOKIE")) {
             // Cookie: hexdump -e '32/1 "%02x""\n"'  ~/.tor/control_auth_cookie
             LogDebug(BCLog::TOR,
                      "Using SAFECOOKIE authentication, "
@@ -745,7 +745,7 @@ void TorController::protocolinfo_cb(TorControlConnection &_conn,
                                cookiefile);
                 }
             }
-        } else if (methods.count("HASHEDPASSWORD")) {
+        } else if (methods.contains("HASHEDPASSWORD")) {
             LogWarning("tor: The only supported authentication mechanism left "
                        "is password, but no password provided with "
                        "-torpassword\n");
