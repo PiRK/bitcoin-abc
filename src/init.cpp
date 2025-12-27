@@ -227,7 +227,9 @@ void Interrupt(NodeContext &node) {
     InterruptHTTPRPC();
     InterruptRPC();
     InterruptREST();
-    InterruptTorControl();
+    if (node.tor_controller) {
+        node.tor_controller->Interrupt();
+    }
     InterruptMapPort();
     if (node.avalanche) {
         // Avalanche needs to be stopped before we interrupt the thread group as
@@ -305,7 +307,10 @@ void Shutdown(NodeContext &node) {
         node.connman->Stop();
     }
 
-    StopTorControl();
+    if (node.tor_controller) {
+        node.tor_controller->Join();
+        node.tor_controller.reset();
+    }
 
     if (node.background_init_thread.joinable()) {
         node.background_init_thread.join();
@@ -3243,7 +3248,9 @@ bool AppInitMain(Config &config, RPCServer &rpcServer,
                   "for the automatically created Tor onion service."),
                 onion_service_target.ToStringAddrPort()));
         }
-        StartTorControl(onion_service_target);
+        node.tor_controller = std::make_unique<TorController>(
+            gArgs.GetArg("-torcontrol", DEFAULT_TOR_CONTROL),
+            onion_service_target);
     }
 
     if (connOptions.bind_on_any) {
