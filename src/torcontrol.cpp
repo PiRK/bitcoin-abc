@@ -368,10 +368,8 @@ TorController::TorController(struct event_base *_base,
     }
     // Start connection attempts immediately
     if (!conn.Connect(m_tor_control_center,
-                      std::bind(&TorController::connected_cb, this,
-                                std::placeholders::_1),
-                      std::bind(&TorController::disconnected_cb, this,
-                                std::placeholders::_1))) {
+                      std::bind_front(&TorController::connected_cb, this),
+                      std::bind_front(&TorController::disconnected_cb, this))) {
         LogWarning("tor: Initiating connection to Tor control port %s failed\n",
                    m_tor_control_center);
     }
@@ -550,9 +548,7 @@ void TorController::auth_cb(TorControlConnection &_conn,
         // if -onion isn't set to something else.
         if (gArgs.GetArg("-onion", "") == "") {
             _conn.Command("GETINFO net/listeners/socks",
-                          std::bind(&TorController::get_socks_cb, this,
-                                    std::placeholders::_1,
-                                    std::placeholders::_2));
+                          std::bind_front(&TorController::get_socks_cb, this));
         }
 
         // Finally - now create the service
@@ -639,9 +635,7 @@ void TorController::authchallenge_cb(TorControlConnection &_conn,
             std::vector<uint8_t> computedClientHash = ComputeResponse(
                 TOR_SAFE_CLIENTKEY, cookie, clientNonce, serverNonce);
             _conn.Command("AUTHENTICATE " + HexStr(computedClientHash),
-                          std::bind(&TorController::auth_cb, this,
-                                    std::placeholders::_1,
-                                    std::placeholders::_2));
+                          std::bind_front(&TorController::auth_cb, this));
         } else {
             LogWarning("tor: Invalid reply to AUTHCHALLENGE\n");
         }
@@ -700,18 +694,15 @@ void TorController::protocolinfo_cb(TorControlConnection &_conn,
                 LogDebug(BCLog::TOR, "Using HASHEDPASSWORD authentication\n");
                 ReplaceAll(torpassword, "\"", "\\\"");
                 _conn.Command("AUTHENTICATE \"" + torpassword + "\"",
-                              std::bind(&TorController::auth_cb, this,
-                                        std::placeholders::_1,
-                                        std::placeholders::_2));
+                              std::bind_front(&TorController::auth_cb, this));
             } else {
                 LogWarning("tor: Password provided with -torpassword, but "
                            "HASHEDPASSWORD authentication is not available\n");
             }
         } else if (methods.contains("NULL")) {
             LogDebug(BCLog::TOR, "Using NULL authentication\n");
-            _conn.Command("AUTHENTICATE", std::bind(&TorController::auth_cb,
-                                                    this, std::placeholders::_1,
-                                                    std::placeholders::_2));
+            _conn.Command("AUTHENTICATE",
+                          std::bind_front(&TorController::auth_cb, this));
         } else if (methods.contains("SAFECOOKIE")) {
             // Cookie: hexdump -e '32/1 "%02x""\n"'  ~/.tor/control_auth_cookie
             LogDebug(BCLog::TOR,
@@ -723,16 +714,14 @@ void TorController::protocolinfo_cb(TorControlConnection &_conn,
             if (status_cookie.first &&
                 status_cookie.second.size() == TOR_COOKIE_SIZE) {
                 // _conn.Command("AUTHENTICATE " + HexStr(status_cookie.second),
-                // std::bind(&TorController::auth_cb, this,
-                // std::placeholders::_1, std::placeholders::_2));
+                // std::bind_front(&TorController::auth_cb, this));
                 cookie = std::vector<uint8_t>(status_cookie.second.begin(),
                                               status_cookie.second.end());
                 clientNonce = std::vector<uint8_t>(TOR_NONCE_SIZE, 0);
                 GetRandBytes(clientNonce);
-                _conn.Command("AUTHCHALLENGE SAFECOOKIE " + HexStr(clientNonce),
-                              std::bind(&TorController::authchallenge_cb, this,
-                                        std::placeholders::_1,
-                                        std::placeholders::_2));
+                _conn.Command(
+                    "AUTHCHALLENGE SAFECOOKIE " + HexStr(clientNonce),
+                    std::bind_front(&TorController::authchallenge_cb, this));
             } else {
                 if (status_cookie.first) {
                     LogWarning(
@@ -761,10 +750,9 @@ void TorController::connected_cb(TorControlConnection &_conn) {
     reconnect_timeout = RECONNECT_TIMEOUT_START;
     // First send a PROTOCOLINFO command to figure out what authentication is
     // expected
-    if (!_conn.Command("PROTOCOLINFO 1",
-                       std::bind(&TorController::protocolinfo_cb, this,
-                                 std::placeholders::_1,
-                                 std::placeholders::_2))) {
+    if (!_conn.Command(
+            "PROTOCOLINFO 1",
+            std::bind_front(&TorController::protocolinfo_cb, this))) {
         LogWarning("tor: Error sending initial protocolinfo command\n");
     }
 }
@@ -798,10 +786,8 @@ void TorController::Reconnect() {
      * be restarting.
      */
     if (!conn.Connect(m_tor_control_center,
-                      std::bind(&TorController::connected_cb, this,
-                                std::placeholders::_1),
-                      std::bind(&TorController::disconnected_cb, this,
-                                std::placeholders::_1))) {
+                      std::bind_front(&TorController::connected_cb, this),
+                      std::bind_front(&TorController::disconnected_cb, this))) {
         LogWarning(
             "tor: Re-initiating connection to Tor control port %s failed\n",
             m_tor_control_center);
