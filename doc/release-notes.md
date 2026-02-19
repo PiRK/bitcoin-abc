@@ -10,3 +10,6 @@ This release includes the following features and fixes:
    Clients which rely on the availability of NODE_BLOOM-supporting nodes on the
    P2P network should consider the process of migrating to a more modern
    alternative like Chronik or run their own node with the feature enabled.
+ - Tor onion services that are created automatically by Bitcoin ABC will have
+   [PoW defenses](https://tpo.pages.torproject.net/onion-services/ecosystem/technology/security/pow/)
+   enabled if the Tor daemon supports that.
