@@ -5,6 +5,7 @@
 #ifndef BITCOIN_UTIL_STRING_H
 #define BITCOIN_UTIL_STRING_H
 
+#include <attributes.h>
 #include <span.h>
 
 #include <array>
@@ -201,7 +202,7 @@ struct LineReader {
      * @throws a std::runtime_error if max_line_length + 1 bytes are read
      * without finding \n.
      */
-    std::optional<std::string> ReadLine();
+    std::optional<std::string_view> ReadLine() LIFETIMEBOUND;
 
     /**
      * Returns string from current iterator position of specified length
@@ -211,7 +212,7 @@ struct LineReader {
      * @returns a string of the expected length.
      * @throws a std::runtime_error if there is not enough data in the buffer.
      */
-    std::string ReadLength(size_t len);
+    std::string_view ReadLength(size_t len) LIFETIMEBOUND;
 
     /**
      * Returns remaining size of bytes in buffer
